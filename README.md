@@ -28,6 +28,14 @@ Terminal 2 (frontend, with the virtual environment activated):
 
 Optional sample data: `python seed_data.py`
 
+## Sign in
+
+Create the first administrator once, then sign in with it:
+
+    python create_admin.py
+
+Admins can do everything and create more users. Staff can view, search and report faults.
+
 ## Test
 
     python -m pytest --cov=backend
@@ -59,3 +67,17 @@ Errors: 404 not found, 409 rule conflict, 422 invalid input.
 ## Enhancement: CSV export
 
 The Dashboard has a button that downloads the full inventory, with status and holder, as CSV.
+
+## Accounts, maintenance and activity log
+
+| Method | Endpoint | Who |
+|---|---|---|
+| POST | /login, /logout | Anyone, signed-in user |
+| GET, POST | /users | Admin |
+| GET | /activity | Admin |
+| GET, POST | /tickets | Signed-in user |
+| PATCH | /tickets/{id}/repair, /tickets/{id}/close | Admin |
+
+All other endpoints need a login token. Changing data needs the admin role.
+
+Tests also run automatically on GitHub (`.github/workflows/tests.yml`).

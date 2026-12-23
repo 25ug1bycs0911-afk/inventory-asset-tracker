@@ -44,3 +44,30 @@ class AllocationCreate(BaseModel):
 
 class ReturnRecord(BaseModel):
     return_date: PastDate
+
+
+Username = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=30,
+                                            pattern=r"^[A-Za-z0-9_.]+$")]
+Password = Annotated[str, StringConstraints(min_length=8, max_length=100)]
+
+
+class Login(BaseModel):
+    username: Text
+    password: Annotated[str, StringConstraints(max_length=100)]
+
+
+class UserCreate(BaseModel):
+    username: Username
+    full_name: Text
+    password: Password
+    role: Literal["admin", "staff"]
+
+
+class TicketCreate(BaseModel):
+    asset_id: RecordId
+    issue: Text
+
+
+class TicketClose(BaseModel):
+    resolution: Text
+    condition: Condition

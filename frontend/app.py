@@ -59,7 +59,7 @@ def show_table(rows: list[dict], columns: list[str], empty: str):
         return
     frame = pd.DataFrame(rows)[columns]
     if "status" in frame:
-        frame["status"] = frame["status"].map(STATUS_ICONS)
+        frame["status"] = frame["status"].map(lambda s: STATUS_ICONS.get(s, s))
     frame = frame.fillna("-")
     frame.columns = [c.replace("_", " ").title().replace("Id", "ID") for c in columns]
     st.dataframe(frame, hide_index=True, width="stretch")
@@ -117,6 +117,96 @@ def csv_safe(value):
 def to_csv(rows: list[dict], columns: list[str]) -> bytes:
     safe = [{c: csv_safe(r.get(c)) for c in columns} for r in rows]
     return pd.DataFrame(safe, columns=columns).to_csv(index=False).encode("utf-8-sig")
+
+
+def is_admin() -> bool:
+    return st.session_state["user"]["role"] == "admin"
+
+
+def login_page():
+    _, middle, _ = st.columns([1, 2, 1])
+    with middle:
+        header("📦 Asset Tracker", "Sign in to continue")
+        with st.form("login"):
+            username = st.text_input("Username", max_chars=30)
+            password = st.text_input("Password", type="password", max_chars=100)
+            clicked = st.form_submit_button("Sign in", type="primary")
+        if clicked:
+            try:
+                user = call("POST", "/login", json={"username": username, "password": password})
+            except ApiError as err:
+                st.error(str(err))
+                return
+            st.session_state["token"] = user.pop("token")
+            st.session_state["user"] = user
+            st.rerun()
+
+
+def sign_out():
+    try:
+        call("POST", "/logout")
+    except ApiError:
+        pass
+    st.session_state.clear()
+
+
+def maintenance_page(assets):
+    header("🛠️ Maintenance", "Report faults and track repairs")
+    by_id = {a["asset_id"]: a for a in assets}
+    free = [i for i, a in by_id.items() if not a["open_ticket"]]
+    if free:
+        with st.form("ticket", clear_on_submit=True):
+            asset_id = st.selectbox("Faulty asset", free, format_func=lambda i: label(by_id[i]))
+            issue = st.text_input("What is wrong?", max_chars=100)
+            clicked = st.form_submit_button("Report fault", type="primary")
+        if clicked:
+            if issue.strip():
+                submit("POST", "/tickets", "Fault reported.",
+                       json={"asset_id": asset_id, "issue": issue})
+            else:
+                st.error("Describe the problem.")
+    tickets = call("GET", "/tickets")
+    active = {t["ticket_id"]: t for t in tickets if t["status"] != "Closed"}
+    if is_admin() and active:
+        st.subheader("Manage open tickets")
+        chosen = st.selectbox(
+            "Ticket", list(active),
+            format_func=lambda i: f"#{i} {active[i]['asset_name']}: {active[i]['issue']}")
+        if active[chosen]["status"] == "Open" and st.button("Send for repair"):
+            submit("PATCH", f"/tickets/{chosen}/repair", "Sent for repair.")
+        resolution = st.text_input("What was done?", max_chars=100, key=f"res{chosen}")
+        condition = st.selectbox("Condition after repair", CONDITIONS, index=1)
+        if st.button("Close ticket", type="primary"):
+            if resolution.strip():
+                submit("PATCH", f"/tickets/{chosen}/close", "Ticket closed.",
+                       json={"resolution": resolution, "condition": condition})
+            else:
+                st.error("Describe what was done.")
+    st.subheader("All tickets")
+    show_table(tickets, ["ticket_id", "asset_name", "serial_number", "issue", "status",
+                         "reported_by", "opened_date", "resolution", "closed_date"],
+               "No tickets yet.")
+
+
+def users_page(_):
+    header("👥 Users", "Create accounts for staff and administrators")
+    with st.form("user", clear_on_submit=False):
+        username = st.text_input("Username", max_chars=30)
+        full_name = st.text_input("Full name", max_chars=100)
+        password = st.text_input("Temporary password (8+ characters)", type="password",
+                                 max_chars=100)
+        role = st.selectbox("Role", ["staff", "admin"])
+        clicked = st.form_submit_button("Create user", type="primary")
+    if clicked:
+        submit("POST", "/users", f"Created {username}.", json={
+            "username": username, "full_name": full_name, "password": password, "role": role})
+    show_table(call("GET", "/users"), ["user_id", "username", "full_name", "role"], "No users.")
+
+
+def activity_page(_):
+    header("🕒 Activity log", "Who did what, and when (latest 200)")
+    show_table(call("GET", "/activity"), ["logged_at", "username", "action", "details"],
+               "No activity yet.")
 
 
 def dashboard(assets):
@@ -238,9 +328,12 @@ def returns(_):
                 "assigned_date", "return_date"], "No allocations yet.")
 
 
-PAGES = {"Dashboard": (dashboard, "📊"), "Add asset": (add_asset, "➕"),
-         "Search": (search, "🔍"), "Update or delete": (manage, "✏️"),
-         "Allocate": (allocate, "🤝"), "Returns": (returns, "↩️")}
+# name: (page function, icon, admin only)
+PAGES = {"Dashboard": (dashboard, "📊", False), "Add asset": (add_asset, "➕", True),
+         "Search": (search, "🔍", False), "Update or delete": (manage, "✏️", True),
+         "Allocate": (allocate, "🤝", True), "Returns": (returns, "↩️", True),
+         "Maintenance": (maintenance_page, "🛠️", False), "Users": (users_page, "👥", True),
+         "Activity log": (activity_page, "🕒", True)}
 
 
 def go_to(name: str):
@@ -248,14 +341,22 @@ def go_to(name: str):
 
 
 st.markdown(STYLE, unsafe_allow_html=True)
+if "user" not in st.session_state:
+    login_page()
+    st.stop()
+
+user = st.session_state["user"]
+allowed = {name: page for name, page in PAGES.items() if is_admin() or not page[2]}
 st.sidebar.title("📦 Asset Tracker")
+st.sidebar.markdown(f"Signed in as **{user['username']}** ({user['role']})")
 page = st.session_state.setdefault("page", "Dashboard")
-for name, (_, icon) in PAGES.items():
+for name, (_, icon, _admin) in allowed.items():
     st.sidebar.button(f"{icon}  {name}", on_click=go_to, args=(name,), width="stretch",
                       type="primary" if name == page else "secondary")
+st.sidebar.button("🚪  Sign out", on_click=sign_out, width="stretch")
 if "flash" in st.session_state:
     st.success(st.session_state.pop("flash"))
 try:
-    PAGES[page][0](call("GET", "/assets"))
+    allowed[page][0](call("GET", "/assets"))
 except ApiError as err:
     st.error(str(err))
