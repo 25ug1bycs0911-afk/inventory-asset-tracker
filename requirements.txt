@@ -1,0 +1,8 @@
+fastapi
+uvicorn
+streamlit>=1.50
+requests
+pandas
+pytest
+pytest-cov
+httpx

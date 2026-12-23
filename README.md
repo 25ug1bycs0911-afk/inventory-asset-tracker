@@ -1,0 +1,57 @@
+# Inventory and Asset Tracker
+
+Manage a department's computers, projectors, networking devices and lab equipment.
+
+**Stack:** Python, Streamlit (frontend), FastAPI (REST API), SQLite (`inventory.db`).
+
+## Setup
+
+Requires Python 3.10 or later.
+
+    python -m venv venv
+    venv\Scripts\activate          # Windows
+    source venv/bin/activate       # macOS / Linux
+    pip install -r requirements.txt
+
+## Run
+
+Terminal 1 (backend):
+
+    uvicorn backend.main:app --reload
+
+Terminal 2 (frontend, with the virtual environment activated):
+
+    streamlit run frontend/app.py
+
+- App: http://localhost:8501
+- API documentation: http://127.0.0.1:8000/docs
+
+Optional sample data: `python seed_data.py`
+
+## Test
+
+    python -m pytest --cov=backend
+
+## REST API
+
+| Method | Endpoint | Purpose | Success |
+|---|---|---|---|
+| GET | /assets?name=&category=&status= | List and search | 200 |
+| GET | /assets/{id} | One asset | 200 |
+| POST | /assets | Add | 201 |
+| PUT | /assets/{id} | Edit | 200 |
+| PATCH | /assets/{id}/condition | Update condition | 200 |
+| DELETE | /assets/{id} | Delete | 204 |
+| GET | /allocations?open_only= | Allocation records | 200 |
+| POST | /allocations | Allocate | 201 |
+| PATCH | /allocations/{id}/return | Record return | 200 |
+
+Errors: 404 not found, 409 rule conflict, 422 invalid input.
+
+## Business rules
+
+- Serial numbers are unique (case ignored).
+- An asset has at most one open allocation.
+- Assets that are Needs Repair, Damaged or Retired cannot be allocated.
+- Dates cannot be in the future, and allocation periods cannot overlap.
+- An asset with allocation history cannot be deleted; mark it Retired.
