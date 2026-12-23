@@ -15,11 +15,52 @@ MIN_DATE = date(2000, 1, 1)
 st.set_page_config(page_title="Inventory and Asset Tracker", page_icon="📦", layout="wide")
 
 
+STYLE = """
+<style>
+.block-container {max-width: 1200px; padding-top: 3.5rem;}
+.stApp {background: #f5f7fb;}
+[data-testid="stSidebar"] {background: #111c3a;}
+[data-testid="stSidebar"] h1, [data-testid="stSidebar"] p {color: #e8ecf8;}
+[data-testid="stSidebar"] button {border: none; background: transparent; justify-content: flex-start;}
+[data-testid="stSidebar"] button > div {justify-content: flex-start;}
+[data-testid="stSidebar"] button:hover {background: #22315c;}
+[data-testid="stSidebar"] button[kind="primary"] {background: #4f46e5;}
+button[kind="primary"], button[kind="primaryFormSubmit"] {
+    background: #4f46e5; border-color: #4f46e5; color: white;}
+button[kind="primary"]:hover, button[kind="primaryFormSubmit"]:hover {
+    background: #4338ca; border-color: #4338ca; color: white;}
+[data-testid="stForm"] {background: white; border-radius: 16px; border: 1px solid #e4e8f2;
+    box-shadow: 0 4px 16px rgba(17, 28, 58, .06);}
+.hero {background: linear-gradient(120deg, #4f46e5, #0ea5e9); border-radius: 18px;
+    padding: 1.4rem 1.8rem; margin-bottom: 1.2rem;}
+.hero h2 {color: white; margin: 0; padding: 0; font-size: 1.8rem;}
+.hero p {color: #e0e7ff; margin: .3rem 0 0;}
+.cards {display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 1rem; margin-bottom: 1.2rem;}
+.card {background: white; border-radius: 16px; padding: 1rem 1.3rem;
+    border-left: 6px solid var(--c); box-shadow: 0 4px 16px rgba(17, 28, 58, .08);}
+.card span {color: #5b6478; font-size: .9rem;}
+.card b {display: block; color: var(--c); font-size: 2.2rem; line-height: 1.3;}
+</style>
+"""
+STATUS_ICONS = {"Allocated": "🔵 Allocated", "Available": "🟢 Available",
+                "Unavailable": "🔴 Unavailable"}
+
+
+def header(title: str, subtitle: str):
+    """Coloured banner at the top of each page. Only pass fixed text."""
+    st.markdown(f'<div class="hero"><h2>{title}</h2><p>{subtitle}</p></div>',
+                unsafe_allow_html=True)
+
+
 def show_table(rows: list[dict], columns: list[str], empty: str):
     if not rows:
         st.info(empty)
         return
     frame = pd.DataFrame(rows)[columns]
+    if "status" in frame:
+        frame["status"] = frame["status"].map(STATUS_ICONS)
+    frame = frame.fillna("-")
     frame.columns = [c.replace("_", " ").title().replace("Id", "ID") for c in columns]
     st.dataframe(frame, hide_index=True, width="stretch")
 
@@ -66,29 +107,57 @@ def asset_form(key: str, button: str, current: dict | None = None):
             "purchase_date": bought.isoformat(), "condition": condition, "location": location}
 
 
+def csv_safe(value):
+    """Stop spreadsheet programs from running user text as a formula."""
+    if isinstance(value, str) and value.startswith(("=", "+", "-", "@")):
+        return "'" + value
+    return value
+
+
+def to_csv(rows: list[dict], columns: list[str]) -> bytes:
+    safe = [{c: csv_safe(r.get(c)) for c in columns} for r in rows]
+    return pd.DataFrame(safe, columns=columns).to_csv(index=False).encode("utf-8-sig")
+
+
 def dashboard(assets):
-    st.header("Dashboard")
-    cols = st.columns(4)
-    cols[0].metric("Total assets", len(assets))
-    for col, state in zip(cols[1:], ["Allocated", "Available", "Unavailable"]):
-        col.metric(state, sum(a["status"] == state for a in assets))
-    allocated, available, unavailable = st.tabs(["Allocated", "Available", "Unavailable"])
+    header("📊 Dashboard", "Department equipment at a glance")
+    counts = [("Total assets", len(assets), "#4f46e5")]
+    for state, colour in (("Allocated", "#0284c7"), ("Available", "#15803d"),
+                          ("Unavailable", "#dc2626")):
+        counts.append((state, sum(a["status"] == state for a in assets), colour))
+    cards = "".join(f'<div class="card" style="--c:{c}"><span>{t}</span><b>{n}</b></div>'
+                    for t, n, c in counts)
+    st.markdown(f'<div class="cards">{cards}</div>', unsafe_allow_html=True)
+    if assets:
+        frame = pd.DataFrame(assets)
+        for col, field, colour in zip(st.columns(2), ("category", "condition"),
+                                      ("#4f46e5", "#0ea5e9")):
+            with col.container(border=True):
+                st.markdown(f"**Assets by {field}**")
+                data = frame[field].value_counts().rename_axis(field).reset_index(name="assets")
+                st.bar_chart(data, x=field, y="assets", color=colour,
+                             horizontal=True, height=260, x_label="", y_label="")
+    allocated, available, unavailable = st.tabs(
+        ["🔵 Allocated", "🟢 Available", "🔴 Unavailable"])
     for tab, state in ((allocated, "Allocated"), (available, "Available"),
                        (unavailable, "Unavailable")):
         with tab:
             show_table([a for a in assets if a["status"] == state], COLUMNS,
                        f"No {state.lower()} assets.")
+    st.download_button("Download inventory report (CSV)", to_csv(assets, COLUMNS),
+                       file_name=f"inventory_{date.today()}.csv", mime="text/csv",
+                       disabled=not assets, icon="⬇️")
 
 
 def add_asset(_):
-    st.header("Add asset")
+    header("➕ Add asset", "Register new department equipment")
     data = asset_form("add", "Add asset")
     if data:
         submit("POST", "/assets", f"Added {data['asset_name']}.", json=data)
 
 
 def search(_):
-    st.header("Search assets")
+    header("🔍 Search assets", "Find equipment by name and category")
     left, right = st.columns(2)
     name = left.text_input("Name contains")
     category = right.selectbox("Category", ["All"] + CATEGORIES)
@@ -99,7 +168,7 @@ def search(_):
 
 
 def manage(assets):
-    st.header("Update or delete")
+    header("✏️ Update or delete", "Keep condition and details current")
     if not assets:
         st.info("Add an asset first.")
         return
@@ -125,7 +194,7 @@ def manage(assets):
 
 
 def allocate(assets):
-    st.header("Allocate asset")
+    header("🤝 Allocate asset", "Issue equipment to a staff member")
     free = {a["asset_id"]: a for a in assets if a["status"] == "Available"}
     if not free:
         st.info("No assets are available to allocate.")
@@ -147,7 +216,7 @@ def allocate(assets):
 
 
 def returns(_):
-    st.header("Record return")
+    header("↩️ Record return", "Take equipment back and view history")
     open_rows = {r["allocation_id"]: r for r in call("GET", "/allocations",
                                                      params={"open_only": True})}
     if open_rows:
@@ -169,14 +238,24 @@ def returns(_):
                 "assigned_date", "return_date"], "No allocations yet.")
 
 
-PAGES = {"Dashboard": dashboard, "Add asset": add_asset, "Search": search,
-         "Update or delete": manage, "Allocate": allocate, "Returns": returns}
+PAGES = {"Dashboard": (dashboard, "📊"), "Add asset": (add_asset, "➕"),
+         "Search": (search, "🔍"), "Update or delete": (manage, "✏️"),
+         "Allocate": (allocate, "🤝"), "Returns": (returns, "↩️")}
 
+
+def go_to(name: str):
+    st.session_state["page"] = name
+
+
+st.markdown(STYLE, unsafe_allow_html=True)
 st.sidebar.title("📦 Asset Tracker")
-page = st.sidebar.radio("Menu", list(PAGES))
+page = st.session_state.setdefault("page", "Dashboard")
+for name, (_, icon) in PAGES.items():
+    st.sidebar.button(f"{icon}  {name}", on_click=go_to, args=(name,), width="stretch",
+                      type="primary" if name == page else "secondary")
 if "flash" in st.session_state:
     st.success(st.session_state.pop("flash"))
 try:
-    PAGES[page](call("GET", "/assets"))
+    PAGES[page][0](call("GET", "/assets"))
 except ApiError as err:
     st.error(str(err))

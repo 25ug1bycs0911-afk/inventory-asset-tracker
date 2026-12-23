@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 
 from . import crud
 from .database import init_db
-from .schemas import AllocationCreate, Asset, ConditionUpdate, ReturnRecord
+from .schemas import AllocationCreate, Asset, ConditionUpdate, RecordId, ReturnRecord
 
 
 @asynccontextmanager
@@ -34,7 +34,7 @@ def list_assets(name: str = "", category: str = "", status: str = ""):
 
 
 @app.get("/assets/{asset_id}")
-def get_asset(asset_id: int):
+def get_asset(asset_id: RecordId):
     return crud.get_asset(asset_id)
 
 
@@ -44,17 +44,17 @@ def create_asset(asset: Asset):
 
 
 @app.put("/assets/{asset_id}")
-def update_asset(asset_id: int, asset: Asset):
+def update_asset(asset_id: RecordId, asset: Asset):
     return crud.update_asset(asset_id, asset)
 
 
 @app.patch("/assets/{asset_id}/condition")
-def update_condition(asset_id: int, body: ConditionUpdate):
+def update_condition(asset_id: RecordId, body: ConditionUpdate):
     return crud.update_condition(asset_id, body.condition)
 
 
 @app.delete("/assets/{asset_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_asset(asset_id: int):
+def delete_asset(asset_id: RecordId):
     crud.delete_asset(asset_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -70,5 +70,5 @@ def allocate(body: AllocationCreate):
 
 
 @app.patch("/allocations/{allocation_id}/return")
-def record_return(allocation_id: int, body: ReturnRecord):
+def record_return(allocation_id: RecordId, body: ReturnRecord):
     return crud.record_return(allocation_id, body.return_date.isoformat())

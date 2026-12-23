@@ -55,3 +55,7 @@ Errors: 404 not found, 409 rule conflict, 422 invalid input.
 - Assets that are Needs Repair, Damaged or Retired cannot be allocated.
 - Dates cannot be in the future, and allocation periods cannot overlap.
 - An asset with allocation history cannot be deleted; mark it Retired.
+
+## Enhancement: CSV export
+
+The Dashboard has a button that downloads the full inventory, with status and holder, as CSV.

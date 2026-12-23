@@ -105,3 +105,13 @@ def test_missing_records_return_404(client):
     assert give(client, 99).status_code == 404
     res = client.patch("/allocations/99/return", json={"return_date": "2025-03-01"})
     assert res.status_code == 404
+
+
+def test_very_old_purchase_date_is_rejected(client):
+    assert add(client, purchase_date="1995-01-01").status_code == 422
+
+
+def test_oversized_id_is_rejected_not_crashing(client):
+    huge = 10**20
+    assert client.get(f"/assets/{huge}").status_code == 422
+    assert give(client, huge).status_code == 422

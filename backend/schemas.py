@@ -2,9 +2,12 @@
 from datetime import date
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, StringConstraints
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 
 from .database import CATEGORIES, CONDITIONS
+
+EARLIEST_DATE = date(2000, 1, 1)  # same lower limit as the date pickers in the UI
+MAX_ID = 2**63 - 1  # largest integer SQLite can store
 
 
 def not_in_future(value: date) -> date:
@@ -14,7 +17,8 @@ def not_in_future(value: date) -> date:
 
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
-PastDate = Annotated[date, AfterValidator(not_in_future)]
+PastDate = Annotated[date, Field(ge=EARLIEST_DATE), AfterValidator(not_in_future)]
+RecordId = Annotated[int, Field(ge=1, le=MAX_ID)]
 Category = Literal[tuple(CATEGORIES)]
 Condition = Literal[tuple(CONDITIONS)]
 
@@ -33,7 +37,7 @@ class ConditionUpdate(BaseModel):
 
 
 class AllocationCreate(BaseModel):
-    asset_id: int
+    asset_id: RecordId
     assigned_to: Text
     assigned_date: PastDate
 
