@@ -66,12 +66,27 @@ def asset_form(key: str, button: str, current: dict | None = None):
             "purchase_date": bought.isoformat(), "condition": condition, "location": location}
 
 
+def csv_safe(value):
+    """Stop spreadsheet programs from running user text as a formula."""
+    if isinstance(value, str) and value.startswith(("=", "+", "-", "@")):
+        return "'" + value
+    return value
+
+
+def to_csv(rows: list[dict], columns: list[str]) -> bytes:
+    safe = [{c: csv_safe(r.get(c)) for c in columns} for r in rows]
+    return pd.DataFrame(safe, columns=columns).to_csv(index=False).encode("utf-8-sig")
+
+
 def dashboard(assets):
     st.header("Dashboard")
     cols = st.columns(4)
     cols[0].metric("Total assets", len(assets))
     for col, state in zip(cols[1:], ["Allocated", "Available", "Unavailable"]):
         col.metric(state, sum(a["status"] == state for a in assets))
+    st.download_button("Download inventory report (CSV)", to_csv(assets, COLUMNS),
+                       file_name=f"inventory_{date.today()}.csv", mime="text/csv",
+                       disabled=not assets)
     allocated, available, unavailable = st.tabs(["Allocated", "Available", "Unavailable"])
     for tab, state in ((allocated, "Allocated"), (available, "Available"),
                        (unavailable, "Unavailable")):
