@@ -3,7 +3,9 @@ from datetime import date, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
+from backend import auth
 from backend.main import app
+from backend.schemas import UserCreate
 
 ASSET = {"asset_name": "Dell Latitude", "category": "Computer", "serial_number": "DL-001",
          "purchase_date": "2025-01-10", "condition": "Good", "location": "Lab 1"}
@@ -12,8 +14,19 @@ ASSET = {"asset_name": "Dell Latitude", "category": "Computer", "serial_number":
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("INVENTORY_DB", str(tmp_path / "test.db"))
+    auth._failures.clear()
     with TestClient(app) as c:
+        auth.create_user(UserCreate(username="admin", full_name="Admin",
+                                    password="test-pass-123", role="admin"))
+        sign_in(c, "admin")
         yield c
+
+
+def sign_in(client, username, password="test-pass-123"):
+    res = client.post("/login", json={"username": username, "password": password})
+    if res.status_code == 200:
+        client.headers["Authorization"] = f"Bearer {res.json()['token']}"
+    return res
 
 
 def add(client, **changes):
@@ -115,3 +128,64 @@ def test_oversized_id_is_rejected_not_crashing(client):
     huge = 10**20
     assert client.get(f"/assets/{huge}").status_code == 422
     assert give(client, huge).status_code == 422
+
+
+def add_staff(client):
+    client.post("/users", json={"username": "ravi", "full_name": "Ravi",
+                                "password": "test-pass-123", "role": "staff"})
+    sign_in(client, "ravi")
+
+
+def test_requests_without_login_are_rejected(client):
+    del client.headers["Authorization"]
+    assert client.get("/assets").status_code == 401
+    assert add(client).status_code == 401
+
+
+def test_wrong_password_and_lockout(client):
+    codes = [sign_in(client, "admin", "wrong-pass").status_code for _ in range(6)]
+    assert codes == [401] * 5 + [429]
+
+
+def test_logout_ends_the_session(client):
+    assert client.post("/logout").status_code == 204
+    assert client.get("/assets").status_code == 401
+
+
+def test_staff_can_view_and_report_but_not_change(client):
+    add(client)
+    add_staff(client)
+    assert client.get("/assets").status_code == 200
+    assert add(client, serial_number="X-2").status_code == 403
+    assert client.delete("/assets/1").status_code == 403
+    assert give(client, 1).status_code == 403
+    assert client.get("/activity").status_code == 403
+    res = client.post("/tickets", json={"asset_id": 1, "issue": "No display"})
+    assert res.status_code == 201
+    assert client.patch("/tickets/1/repair").status_code == 403
+
+
+def test_ticket_life_cycle(client):
+    add(client)
+    client.post("/tickets", json={"asset_id": 1, "issue": "Fan noise"})
+    assert client.get("/assets/1").json()["status"] == "Unavailable"
+    assert give(client, 1).status_code == 409
+    assert client.post("/tickets", json={"asset_id": 1, "issue": "Again"}).status_code == 409
+    assert client.patch("/tickets/1/repair").json()["status"] == "In Repair"
+    done = {"resolution": "Fan replaced", "condition": "Good"}
+    assert client.patch("/tickets/1/close", json=done).json()["status"] == "Closed"
+    assert client.patch("/tickets/1/close", json=done).status_code == 409
+    assert client.get("/assets/1").json()["status"] == "Available"
+    assert client.delete("/assets/1").status_code == 409
+
+
+def test_changes_are_logged_with_the_user(client):
+    add(client)
+    give(client, 1)
+    log = client.get("/activity").json()
+    assert [(r["action"], r["username"]) for r in log[:2]] == [
+        ("Asset allocated", "admin"), ("Asset added", "admin")]
+
+
+def test_password_is_not_returned(client):
+    assert set(client.get("/users").json()[0]) == {"user_id", "username", "full_name", "role"}
